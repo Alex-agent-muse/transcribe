@@ -2,7 +2,7 @@
 """transcribe - local speech-to-text via faster-whisper. Usage: transcribe <audio> [-o out.txt] [--lang zh] [--model small]"""
 import argparse,subprocess,sys,tempfile,wave,os
 def main():
- p=argparse.ArgumentParser();p.add_argument("audio");p.add_argument("-o","--output");p.add_argument("--lang",default=None);p.add_argument("--model",default="small");p.add_argument("--speakers",action="store_true",help="label speaker turns by pause/pitch heuristic")
+ p=argparse.ArgumentParser();p.add_argument("audio");p.add_argument("-o","--output");p.add_argument("--lang",default=None);p.add_argument("--model",default="small");p.add_argument("--speakers",action="store_true",help="diarize speakers (MFCC cluster + pitch gender): 女1/男1")
  a=p.parse_args()
  with tempfile.NamedTemporaryFile(suffix=".wav",delete=False) as f: wav=f.name
  subprocess.run(["ffmpeg","-y","-v","error","-i",a.audio,"-ar","16000","-ac","1",wav],check=True)
@@ -14,12 +14,30 @@ def main():
  segs=list(segs)
  lines=[]
  if a.speakers:
-  # simple diarization heuristic: long pause (>1.2s) = speaker change, alternate A/B
-  spk=0;prev_end=None
+  import numpy as np, librosa
+  from sklearn.cluster import AgglomerativeClustering
+  feats=[];pitches=[]
   for s in segs:
-   if prev_end is not None and s.start-prev_end>1.2: spk^=1
-   lines.append(f"[{s.start:06.1f}-{s.end:06.1f}] Speaker {'AB'[spk]}: {s.text.strip()}")
-   prev_end=s.end
+   seg=data[int(s.start*16000):int(s.end*16000)]
+   if len(seg)<1600: seg=np.pad(seg,(0,1600-len(seg)))
+   mfcc=librosa.feature.mfcc(y=seg,sr=16000,n_mfcc=13)
+   feats.append(np.concatenate([mfcc.mean(1),mfcc.std(1)]))
+   f0=librosa.yin(seg,fmin=60,fmax=400,sr=16000)
+   pitches.append(float(np.median(f0[f0>0])) if (f0>0).any() else 0)
+  feats=np.array(feats)
+  n=len(segs)
+  k=min(4,n)
+  labels=AgglomerativeClustering(n_clusters=k,distance_threshold=None).fit_predict(feats) if n>1 else [0]
+  # merge clusters with very close centroids handled by k cap; gender by median pitch >165Hz = female
+  from collections import defaultdict
+  cp=defaultdict(list)
+  for lab,pit in zip(labels,pitches): cp[lab].append(pit)
+  names={};fc=mc=0
+  for lab in sorted(cp,key=lambda l:min(i for i,x in enumerate(labels) if x==l)):
+   med=float(np.median([x for x in cp[lab] if x>0] or [0]))
+   if med>165: fc+=1;names[lab]=f"女{fc}"
+   else: mc+=1;names[lab]=f"男{mc}"
+  lines=[f"[{s.start:06.1f}-{s.end:06.1f}] {names[lab]}: {s.text.strip()}" for s,lab in zip(segs,labels)]
  else:
   lines=[f"[{s.start:06.1f}-{s.end:06.1f}] {s.text.strip()}" for s in segs]
  out="\n".join(lines)
