@@ -14,21 +14,21 @@ def main():
  segs=list(segs)
  lines=[]
  if a.speakers:
-  import numpy as np, librosa
+  import numpy as np, librosa, torch
+  from pyannote.audio import Model, Inference
   from sklearn.cluster import AgglomerativeClustering
+  model=Model.from_pretrained("pyannote/wespeaker-voxceleb-resnet34-LM")
+  inf=Inference(model,window="whole")
   feats=[];pitches=[]
   for s in segs:
    seg=data[int(s.start*16000):int(s.end*16000)]
-   if len(seg)<1600: seg=np.pad(seg,(0,1600-len(seg)))
-   mfcc=librosa.feature.mfcc(y=seg,sr=16000,n_mfcc=13)
-   feats.append(np.concatenate([mfcc.mean(1),mfcc.std(1)]))
+   if len(seg)<8000: seg=np.pad(seg,(0,8000-len(seg)))
+   emb=inf({"waveform":torch.tensor(seg).unsqueeze(0),"sample_rate":16000})
+   feats.append(np.array(emb).flatten())
    f0=librosa.yin(seg,fmin=60,fmax=400,sr=16000)
    pitches.append(float(np.median(f0[f0>0])) if (f0>0).any() else 0)
-  feats=np.array(feats)
-  n=len(segs)
-  k=min(4,n)
-  labels=AgglomerativeClustering(n_clusters=k,distance_threshold=None).fit_predict(feats) if n>1 else [0]
-  # merge clusters with very close centroids handled by k cap; gender by median pitch >165Hz = female
+  feats=np.array(feats);feats=feats/np.linalg.norm(feats,axis=1,keepdims=True)
+  labels=AgglomerativeClustering(n_clusters=None,distance_threshold=0.7,metric="cosine",linkage="average").fit_predict(feats) if len(segs)>1 else [0]
   from collections import defaultdict
   cp=defaultdict(list)
   for lab,pit in zip(labels,pitches): cp[lab].append(pit)
