@@ -10,4 +10,4 @@ Recommended: call recordings, voice notes, video subtitles.
 MIT License.
 
 `--speakers`: label turns Speaker A/B by pause heuristic (>1.2s gap = switch).
-Heuristic only — good for 2-person calls, not a substitute for real diarization.
+MFCC clustering + pitch gender (女1/男1). Approx, short segments may mislabel.
